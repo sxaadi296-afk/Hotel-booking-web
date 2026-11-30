@@ -1,7 +1,26 @@
 const SERVERS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
+
+const ONE_DAY = 24 * 60 * 60 * 1000;
+
+function readCache(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function saveCache(key, hotels) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ time: Date.now(), hotels }));
+  } catch {
+    // storage full or blocked
+  }
+}
 
 async function getLocation(city) {
   const url =
@@ -31,12 +50,17 @@ async function fetchFromServers(query) {
       const res = await fetch(`${server}?data=${encodeURIComponent(query)}`, {
         signal: AbortSignal.timeout(30000),
       });
-      if (!res.ok) continue;
+
+      if (!res.ok) {
+        console.warn(server, res.status);
+        continue;
+      }
 
       const data = await res.json();
       if (!data.remark) return data;
-    } catch {
-      // try the next server
+      console.warn(server, data.remark);
+    } catch (err) {
+      console.warn(server, err.message);
     }
   }
 
@@ -74,12 +98,26 @@ async function fetchHotels(lat, lon, radius) {
         lat: el.lat ?? el.center?.lat,
         lon: el.lon ?? el.center?.lon,
       };
-    })
+    });
 }
 
 export async function getHotels(city) {
-  const { lat, lon } = await getLocation(city);
-  return fetchHotels(lat, lon, 15000);
+  const key = `hotels-${city.toLowerCase()}`;
+  const cached = readCache(key);
+
+  if (cached && Date.now() - cached.time < ONE_DAY) {
+    return cached.hotels;
+  }
+
+  try {
+    const { lat, lon } = await getLocation(city);
+    const hotels = await fetchHotels(lat, lon, 15000);
+    saveCache(key, hotels);
+    return hotels;
+  } catch (err) {
+    if (cached) return cached.hotels;
+    throw err;
+  }
 }
 
 export async function getNearbyHotels(lat, lon) {
