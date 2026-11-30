@@ -1,21 +1,46 @@
+const SERVERS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+
 async function getLocation(city) {
   const url =
     "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=pk&q=" +
     encodeURIComponent(city);
 
-  const res = await fetch(url);
+  let places;
 
-  if (!res.ok) {
-    throw new Error("Location load nahi hui, thori dair baad try karein");
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error();
+    places = await res.json();
+  } catch {
+    throw new Error("Could not find location. Please try again.");
   }
-
-  const places = await res.json();
 
   if (places.length === 0) {
-    throw new Error("Shehar nahi mila, spelling check karein");
+    throw new Error("City not found. Check the spelling.");
   }
 
-  return { lat: places[0].lat, lon: places[0].lon };
+  return { lat: Number(places[0].lat), lon: Number(places[0].lon) };
+}
+
+async function fetchFromServers(query) {
+  for (const server of SERVERS) {
+    try {
+      const res = await fetch(`${server}?data=${encodeURIComponent(query)}`, {
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      if (!data.remark) return data;
+    } catch {
+      // try the next server
+    }
+  }
+
+  throw new Error("Server is busy. Please try again in a minute.");
 }
 
 async function fetchHotels(lat, lon, radius) {
@@ -23,21 +48,7 @@ async function fetchHotels(lat, lon, radius) {
     nwr["tourism"~"^(hotel|guest_house)$"](around:${radius},${lat},${lon});
     out center;`;
 
-  const url =
-    "https://overpass-api.de/api/interpreter?data=" +
-    encodeURIComponent(query);
-
-  const res = await fetch(url);
-
-  if (!res.ok) {
-    throw new Error("Hotels load nahi hue, thori dair baad try karein");
-  }
-
-  const data = await res.json();
-
-  if (data.remark) {
-    throw new Error("Server busy hai, thori dair baad try karein");
-  }
+  const data = await fetchFromServers(query);
 
   return data.elements
     .filter((el) => el.tags?.name)
@@ -63,7 +74,7 @@ async function fetchHotels(lat, lon, radius) {
         lat: el.lat ?? el.center?.lat,
         lon: el.lon ?? el.center?.lon,
       };
-    });
+    })
 }
 
 export async function getHotels(city) {
